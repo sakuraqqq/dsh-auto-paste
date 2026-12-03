@@ -1394,6 +1394,101 @@ window.__ModuleLoader__.load({
       console.log(
         `[${PACKAGE}] client paste listener attached — threshold ${minChars} chars until the host's config arrives`,
       )
+
+      // ---- Public client API (issue #35) --------------------------------------
+      // Programmatic writers (prompt rewriters and friends) never fire the
+      // composer's `paste` event, so they cannot reach the path above. They get a
+      // versioned service instead of re-implementing the chip insertion.
+      //
+      // Boundary: saveText() NEVER clears what is already in the composer. A caller
+      // that replaces the prompt must clear it before calling.
+      const autoPasteApi = {
+        apiVersion: 1,
+        /** Effective threshold right now (read-only; kept live from the host). */
+        get minChars() {
+          return minChars
+        },
+        /** Authoritative config from the host; rejects when the host is gone. */
+        getConfig,
+        saveText,
+      }
+
+      async function getConfig() {
+        if (!connection) {
+          throw new Error('autoPaste.getConfig: no live connection to the plugin host')
+        }
+        try {
+          const remote = await fetchHostConfig(connection)
+          hostOk = true
+          applyRemoteConfig(remote, 'autoPaste')
+          return { apiVersion: 1, ...remote }
+        } catch (error) {
+          if (isHostUnavailable(error)) {
+            hostOk = false
+            scheduleHostProbe()
+          }
+          throw error
+        }
+      }
+
+      async function saveText(text) {
+        if (typeof text !== 'string') {
+          throw new TypeError('autoPaste.saveText: text must be a string')
+        }
+        if (!connection) {
+          throw new Error('autoPaste.saveText: no live connection to the plugin host')
+        }
+        if (hostOk === false) {
+          throw new Error('autoPaste.saveText: the plugin host is not running')
+        }
+        const sessionId = currentSessionId()
+        if (sessionId === null) {
+          throw new Error('autoPaste.saveText: no active session')
+        }
+        let result
+        try {
+          result = await savePaste(connection, sessionId, text, '.')
+          hostOk = true
+        } catch (error) {
+          if (isHostUnavailable(error)) {
+            hostOk = false
+            scheduleHostProbe()
+          }
+          throw error
+        }
+        // Best effort: a missing or busy composer still leaves the file on disk,
+        // and the caller is told so via inserted/via instead of a fake success.
+        // The file is already on disk: a chip that cannot land is reported, never
+        // allowed to turn a successful save into a rejection.
+        let inserted = false
+        try {
+          inserted = await insertReferenceChip(ctx, sessionId, result.path, result.chars)
+        } catch (error) {
+          console.error(
+            `[${PACKAGE}] autoPaste.saveText: saved ${result.path}, but inserting the chip failed:`,
+            error,
+          )
+        }
+        return {
+          apiVersion: 1,
+          path: result.path,
+          chars: result.chars,
+          inserted,
+          via: inserted ? 'chip' : 'none',
+        }
+      }
+
+      try {
+        if (typeof ctx.provide === 'function') {
+          ctx.provide('autoPaste', autoPasteApi)
+        } else {
+          console.warn(
+            `[${PACKAGE}] ctx.provide is unavailable — the public 'autoPaste' service is not exposed`,
+          )
+        }
+      } catch (error) {
+        console.warn(`[${PACKAGE}] failed to expose the public 'autoPaste' service:`, error)
+      }
     }
 
     return { name, inject, apply }

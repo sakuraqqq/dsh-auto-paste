@@ -1,12 +1,12 @@
 # CODE-METRICS.md — dsh-auto-paste 代码度量报告（防屎山 P2）
 
-> 生成命令：`npm run metrics`（node tools/metrics.mjs）；生成时间：2026-11-25T18:55:26.075Z
+> 生成命令：`npm run metrics`（node tools/metrics.mjs）；生成时间：2026-12-03T15:05:52.539Z
 > 度量对象：`src/**/*.js`（web client 半身）+ `scripts/**/*.mjs` + `smoke.mjs`；`src/*.ts` 由 tsc 守门、`tests/` 自证、构建产物不度量。
 > 阈值：圈复杂度 ≤10、认知复杂度 ≤15（超限 = 红名单，metrics exit 1）。
 
 ## 1. 总览
 
-- 度量文件数：6；函数总数：127；**超限函数数：0**
+- 度量文件数：6；函数总数：130；**超限函数数：0**
 - 圈复杂度最高：9；认知复杂度最高：9
 
 ## 2. 超限红名单（重构/拆分优先级）
@@ -18,11 +18,12 @@
 | 文件 | 函数 | 行 | 圈复杂度 | 认知复杂度 |
 |---|---|---|---|---|
 | src/client.js | callPasteStore | 802 | 9 | 9 |
+| src/client.js | saveText | 1434 | 9 | 9 |
 | src/client.js | SettingsMinCharsRow | 966 | 9 | 8 |
+| src/client.js | apply | 1215 | 9 | 8 |
 | src/client.js | onPaste | 1301 | 9 | 8 |
 | src/client.js | insertTextAtCaret | 358 | 7 | 6 |
 | src/client.js | SidebarHint | 704 | 7 | 6 |
-| src/client.js | apply | 1215 | 7 | 6 |
 | scripts/release.mjs | sh | 72 | 6 | 6 |
 | src/client.js | isComposerTarget | 300 | 6 | 5 |
 | src/client.js | needsBoundarySpace | 496 | 6 | 5 |
@@ -36,6 +37,7 @@
 | src/client.js | (anonymous) | 715 | 5 | 4 |
 | src/client.js | describeRpcError | 888 | 5 | 4 |
 | src/client.js | pasteFailureMessage | 876 | 4 | 4 |
+| src/client.js | getConfig | 1416 | 4 | 4 |
 | smoke.mjs | refuses | 58 | 4 | 4 |
 | src/client.js | mountToastSurface | 265 | 4 | 3 |
 | src/client.js | mountSidebarHint | 768 | 4 | 3 |
@@ -130,6 +132,7 @@
 | src/client.js | (anonymous) | 1282 | 1 | 0 |
 | src/client.js | (anonymous) | 1393 | 1 | 0 |
 | src/client.js | (anonymous) | 1393 | 1 | 0 |
+| src/client.js | minChars | 1408 | 1 | 0 |
 | scripts/release.mjs | (anonymous) | 52 | 1 | 0 |
 | scripts/release.mjs | log | 65 | 1 | 0 |
 | scripts/release.mjs | ok | 66 | 1 | 0 |
