@@ -120,7 +120,7 @@ Git 仓库可沿用上面的本地排除规则。用一段测试文本确认当�
 其他客户端插件如果**通过代码把文本写回输入框**（不产生 `paste` 事件），可以注入本插件暴露的 `autoPaste` 服务，走同一条落盘 + 引用卡路径：
 
 ```js
-ctx.inject(['autoPaste'], (apiCtx) => {
+ctx.inject(['autoPaste'], async (apiCtx) => {
   const autoPaste = apiCtx.get('autoPaste')
 
   const threshold = autoPaste.minChars          // 只读：当前生效阈值（字符，UTF-16）
@@ -141,9 +141,10 @@ ctx.inject(['autoPaste'], (apiCtx) => {
 `saveText()` 的行为约定：
 
 - **不检查 `minChars`**：调用方是显式要求保存；`maxBytes` 仍由 host 兜底，超限直接 reject；
-- 只要**有活动会话且宿主可用**就落盘。卡片插不进去（没有 composer / composer 正忙）时返回 `{ inserted: false, via: 'none' }`，文件仍在磁盘上；
+- **会尝试保存文件**：超限或保存失败时 reject。文件保存成功但没插上卡（没有 composer / composer 正忙）时，返回 `{ inserted: false, via: 'none' }`，文件仍在磁盘上；
 - 没有活动会话、或宿主不可用时 **reject**，不会静默丢弃；
-- **不会清空输入框里已有的文本** —— 调用方若要替换原提示词，需在调用前自行清空。
+- **不会清空输入框里已有的文本** —— `saveText()` 只负责落盘与插卡；调用方若要替换原提示词，需在调用前自行清空。
+- **替换草稿时先保留原文**：如果要用引用卡替换草稿，请先保留原文；调用失败或没插上卡时，恢复原文或走原有写回流程。
 
 ## Install / 安装与激活
 
