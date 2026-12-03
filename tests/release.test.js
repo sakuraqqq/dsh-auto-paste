@@ -2062,3 +2062,30 @@ describe('独立审查 2026-10-14 — 十项缺陷不得复活（先红后绿）
     )
   })
 })
+
+// ── Public client API (issue #35) ────────────────────────────────────────────
+describe('public client API (issue #35) — the autoPaste service', () => {
+  const src = readFileSync(join(PKG_ROOT, 'src', 'client.js'), 'utf8')
+
+  test('exposes a versioned service with the documented surface', () => {
+    assert.match(src, /ctx\.provide\('autoPaste'/, 'the client must provide the autoPaste service')
+    assert.match(src, /apiVersion: 1/, 'the service must carry a version')
+    assert.match(src, /get minChars\(\)/, 'minChars must be a live read-only getter')
+    assert.match(src, /async function getConfig\(\)/, 'getConfig must be async')
+    assert.match(src, /async function saveText\(text\)/, 'saveText must exist')
+    assert.match(src, /via: inserted \? 'chip' : 'none'/, 'the result must say how the chip landed')
+  })
+
+  test('saveText refuses without a session or host, and never clears the composer', () => {
+    assert.match(src, /autoPaste\.saveText: no active session/)
+    assert.match(src, /autoPaste\.saveText: the plugin host is not running/)
+    const start = src.indexOf('async function saveText')
+    const end = src.indexOf("ctx.provide('autoPaste'")
+    const body = src.slice(start, end)
+    assert.doesNotMatch(
+      body,
+      /clearComposer|setText\(''\)|clear\(\)/,
+      'saveText must not wipe the draft: the caller owns clearing before it replaces text',
+    )
+  })
+})

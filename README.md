@@ -26,17 +26,17 @@ dsh plugin --profile web add dsh-auto-paste
 
 ## 兼容性
 
-| DSH 版本 | 状态 |
-|---|---|
-| 0.2.1-alpha.5 | ✅ 实测可用 |
-| 0.2.1-rc.1 | ✅ 实测可用 |
-| 0.2.1-rc.2 | ✅ 实测可用 |
-| 0.2.1-rc.3 | ✅ 实测可用 |
-| 0.2.1-rc.4 | ✅ 同线判断可用（官方仅修 ACP 模式下诊断输出混入 stdout；未单独实测） |
-| 0.2.1-rc.5 | ✅ 实测可用 |
-| 0.2.2-rc.1 | ✅ 实测可用（桌面版） |
-| 0.2.2-rc.3 | ✅ 实测可用（桌面版） |
-| 0.2.2-rc.5 | ✅ 实测可用（桌面版） |
+| DSH 版本      | 状态                                                                  |
+| ------------- | --------------------------------------------------------------------- |
+| 0.2.1-alpha.5 | ✅ 实测可用                                                           |
+| 0.2.1-rc.1    | ✅ 实测可用                                                           |
+| 0.2.1-rc.2    | ✅ 实测可用                                                           |
+| 0.2.1-rc.3    | ✅ 实测可用                                                           |
+| 0.2.1-rc.4    | ✅ 同线判断可用（官方仅修 ACP 模式下诊断输出混入 stdout；未单独实测） |
+| 0.2.1-rc.5    | ✅ 实测可用                                                           |
+| 0.2.2-rc.1    | ✅ 实测可用（桌面版）                                                 |
+| 0.2.2-rc.3    | ✅ 实测可用（桌面版）                                                 |
+| 0.2.2-rc.5    | ✅ 实测可用（桌面版）                                                 |
 
 ## 如果它帮你省了时间
 
@@ -73,6 +73,7 @@ MIT License — Copyright (c) 2026 misakamaster。
 
    ```markdown
    ## dsh-auto-paste 纪律
+
    用户粘贴大段文字（约 500 字符以上）时：若输入框钩子未拦截，主动调用 save_paste 工具
    把文本存入 pastes/<时间戳>.txt，并在回复中引用该工作区相对路径，不要复述原文。
    ```
@@ -113,6 +114,36 @@ Git 仓库可沿用上面的本地排除规则。用一段测试文本确认当�
   - 若暂时无法升级，两条替代路径：从 **better-sidebar 自己的文件树 / 路径输入框**打开同一文件再保存（那条路会传绝对路径）；或继续用 `pastes/` 下的文件本身（内容已在磁盘上，编辑只是便利）。
 
 > **与 dsh 自带文件面板的区别**：自带面板能**浏览**工作区文件（包括 `pastes/`），但只读、改不了；装了 better-sidebar 才有编辑入口。两者的差别只在"能不能改"，不在"能不能看"。
+
+## Public client API（给其他插件用）
+
+其他客户端插件如果**通过代码把文本写回输入框**（不产生 `paste` 事件），可以注入本插件暴露的 `autoPaste` 服务，走同一条落盘 + 引用卡路径：
+
+```js
+ctx.inject(['autoPaste'], (apiCtx) => {
+  const autoPaste = apiCtx.get('autoPaste')
+
+  const threshold = autoPaste.minChars          // 只读：当前生效阈值（字符，UTF-16）
+  const config = await autoPaste.getConfig()    // 权威配置；host 不在时 reject
+  const result = await autoPaste.saveText(text) // 落盘 + 在当前会话插引用卡
+  // → { apiVersion: 1, path: 'pastes/20261203-....txt', chars: 1234,
+  //     inserted: true, via: 'chip' }
+})
+```
+
+| 字段 / 方法      | 说明                                                 |
+| ---------------- | ---------------------------------------------------- |
+| `apiVersion`     | 当前为 `1`。新增字段不升版本；语义变化才升           |
+| `minChars`       | 只读，当前生效阈值（启动、保存设置、探活成功时同步） |
+| `getConfig()`    | 异步向 host 取权威配置；host 不可用时 reject         |
+| `saveText(text)` | 落盘到当前会话的 `pastes/`，并尝试插入引用卡         |
+
+`saveText()` 的行为约定：
+
+- **不检查 `minChars`**：调用方是显式要求保存；`maxBytes` 仍由 host 兜底，超限直接 reject；
+- 只要**有活动会话且宿主可用**就落盘。卡片插不进去（没有 composer / composer 正忙）时返回 `{ inserted: false, via: 'none' }`，文件仍在磁盘上；
+- 没有活动会话、或宿主不可用时 **reject**，不会静默丢弃；
+- **不会清空输入框里已有的文本** —— 调用方若要替换原提示词，需在调用前自行清空。
 
 ## Install / 安装与激活
 
@@ -197,6 +228,8 @@ dsh --profile headless "run a probe"                    # host 半身加载；�
 9. Registrations are effects: `ctx.tools.register()` / `ctx.on()` auto-dispose on unload. Wrap your OWN resources (timers/connections) in `ctx.effect(() => { acquire; return cleanup })`.
    - 注册是 effect：ctx.tools.register()/ctx.on() 卸载自动清理；自己的资源（timer/连接）要包 ctx.effect(() => {…; return cleanup})。
 10. Load order = service dependencies, never file order: `export const inject = ['tools']` makes the plugin wait until `ctx.tools` is ready.
-   - 加载顺序靠服务依赖（inject），不靠文件顺序。
+
+- 加载顺序靠服务依赖（inject），不靠文件顺序。
+
 11. Full end-to-end (model actually calls your tool) needs `DEEPSEEK_API_KEY`; without it `--verify` proves load/list/event, and the model call fails with MISSING_CREDENTIAL.
     - 端到端（模型真正调工具）需 DEEPSEEK_API_KEY；无 key 时 --verify 只能证明加载/列出/事件，模型调用会 MISSING_CREDENTIAL。
