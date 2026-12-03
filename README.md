@@ -123,26 +123,32 @@ Git 仓库可沿用上面的本地排除规则。用一段测试文本确认当�
 ctx.inject(['autoPaste'], async (apiCtx) => {
   const autoPaste = apiCtx.get('autoPaste')
 
-  const threshold = autoPaste.minChars          // 只读：当前生效阈值（字符，UTF-16）
-  const config = await autoPaste.getConfig()    // 权威配置；host 不在时 reject
-  const result = await autoPaste.saveText(text) // 落盘 + 在当前会话插引用卡
+  // 异步改写前先捕获会话：改写结束时界面可能已经切到别的会话
+  const sessionId = autoPaste.sessionId
+
+  const threshold = autoPaste.minChars // 只读：当前生效阈值（字符，UTF-16）
+  const config = await autoPaste.getConfig() // 权威配置；host 不在时 reject
+  const result = await autoPaste.saveText(text, { sessionId }) // 落盘 + 在该会话插引用卡
   // → { apiVersion: 1, path: 'pastes/20261203-....txt', chars: 1234,
   //     inserted: true, via: 'chip' }
 })
 ```
 
-| 字段 / 方法      | 说明                                                 |
-| ---------------- | ---------------------------------------------------- |
-| `apiVersion`     | 当前为 `1`。新增字段不升版本；语义变化才升           |
-| `minChars`       | 只读，当前生效阈值（启动、保存设置、探活成功时同步） |
-| `getConfig()`    | 异步向 host 取权威配置；host 不可用时 reject         |
-| `saveText(text)` | 落盘到当前会话的 `pastes/`，并尝试插入引用卡         |
+| 字段 / 方法                | 说明                                                       |
+| -------------------------- | ---------------------------------------------------------- |
+| `apiVersion`               | 当前为 `1`。新增字段不升版本；语义变化才升                 |
+| `minChars`                 | 只读，当前生效阈值（启动、保存设置、探活成功时同步）       |
+| `sessionId`                | 只读，当前会话 id（无会话时 `null`）；异步调用前捕获一次   |
+| `getConfig()`              | 异步向 host 取权威配置；host 不可用时 reject               |
+| `saveText(text, options?)` | 落盘并尝试插入引用卡；`options.sessionId` 用于固定期望会话 |
 
 `saveText()` 的行为约定：
 
 - **不检查 `minChars`**：调用方是显式要求保存；`maxBytes` 仍由 host 兜底，超限直接 reject；
 - **会尝试保存文件**：超限或保存失败时 reject。文件保存成功但没插上卡（没有 composer / composer 正忙）时，返回 `{ inserted: false, via: 'none' }`，文件仍在磁盘上；
 - 没有活动会话、或宿主不可用时 **reject**，不会静默丢弃；
+- **固定期望会话（推荐异步调用方使用）**：`saveText(text, { sessionId })` 的 `sessionId` 应在异步改写**开始前**从 `autoPaste.sessionId` 捕获。与当前会话不一致时直接 reject（`session changed`），不会猜目标；显式传 `null`/`undefined` 视为无效参数并 reject，不会回退成当前会话。
+- **草稿被改动时只落盘**：保存与引用卡序列化都是异步的；如果这期间草稿被编辑过，就不动输入框，返回 `{ inserted: false, via: 'none', reason: 'draft-changed' }`，文件仍在磁盘上。
 - **不会清空输入框里已有的文本** —— `saveText()` 只负责落盘与插卡；调用方若要替换原提示词，需在调用前自行清空。
 - **替换草稿时先保留原文**：如果要用引用卡替换草稿，请先保留原文；调用失败或没插上卡时，恢复原文或走原有写回流程。
 
