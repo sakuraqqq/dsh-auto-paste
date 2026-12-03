@@ -2072,7 +2072,11 @@ describe('public client API (issue #35) — the autoPaste service', () => {
     assert.match(src, /apiVersion: 1/, 'the service must carry a version')
     assert.match(src, /get minChars\(\)/, 'minChars must be a live read-only getter')
     assert.match(src, /async function getConfig\(\)/, 'getConfig must be async')
-    assert.match(src, /async function saveText\(text\)/, 'saveText must exist')
+    assert.match(
+      src,
+      /async function saveText\(text, options\)/,
+      'saveText must exist and accept options',
+    )
     assert.match(src, /via: inserted \? 'chip' : 'none'/, 'the result must say how the chip landed')
   })
 
