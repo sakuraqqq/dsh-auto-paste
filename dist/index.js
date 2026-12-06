@@ -314,6 +314,14 @@ var PasteStoreService = class extends TypertRemoteService {
     return wirePasteRef(await savePasteTo(dir, text, /* @__PURE__ */ new Date(), this.maxBytes()));
   }
 };
+function probeToolListing(tools) {
+  try {
+    return String(tools.get("save_paste") !== void 0);
+  } catch (error) {
+    const code = error?.code;
+    return typeof code === "string" ? `unavailable(${code})` : "unavailable";
+  }
+}
 var inject = ["tools", "sessions"];
 function apply(ctx, config = {}) {
   let minChars = MIN_CHARS_DEFAULT;
@@ -401,7 +409,7 @@ function apply(ctx, config = {}) {
     }
   }));
   console.log(
-    `[dsh-auto-paste] host ready \u2014 pasteStore service + save_paste tool listed=${ctx.tools.get("save_paste") !== void 0} (minChars=${minChars}, maxBytes=${maxBytes})`
+    `[dsh-auto-paste] host ready \u2014 pasteStore service + save_paste tool listed=${probeToolListing(ctx.tools)} (minChars=${minChars}, maxBytes=${maxBytes})`
   );
 }
 export {
@@ -421,6 +429,7 @@ export {
   isRegisteredWorkspace,
   name,
   pasteFilename,
+  probeToolListing,
   publicPasteRef,
   readLiveValue,
   readSettings,
