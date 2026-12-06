@@ -693,6 +693,24 @@ class PasteStoreService extends TypertRemoteService {
   }
 }
 
+/**
+ * Report whether save_paste landed in the registry without letting the probe take
+ * the plugin down.
+ *
+ * dsh 0.2.3 selects the tool registry per agent, so a root-scope registry probe
+ * throws ToolRegistryUnavailableError (code TOOL_REGISTRY_UNAVAILABLE). An
+ * unguarded self-check therefore aborted apply()
+ * and rolled back the pasteStore service and the just-registered tool with it.
+ */
+export function probeToolListing(tools: { get(name: string): unknown }): string {
+  try {
+    return String(tools.get('save_paste') !== undefined)
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code
+    return typeof code === 'string' ? `unavailable(${code})` : 'unavailable'
+  }
+}
+
 // Wait until the host's tool registry (ctx.tools) is ready before running.
 export const inject = ['tools', 'sessions']
 
@@ -818,6 +836,6 @@ export function apply(ctx: Context, config: PluginConfigLike = {}) {
 
   // Self-check (spike-proven): confirm the tool actually landed in the registry.
   console.log(
-    `[dsh-auto-paste] host ready — pasteStore service + save_paste tool listed=${ctx.tools.get('save_paste') !== undefined} (minChars=${minChars}, maxBytes=${maxBytes})`,
+    `[dsh-auto-paste] host ready — pasteStore service + save_paste tool listed=${probeToolListing(ctx.tools)} (minChars=${minChars}, maxBytes=${maxBytes})`,
   )
 }
