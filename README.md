@@ -205,12 +205,12 @@ dsh --profile headless "run a probe"                    # host 半身加载；�
 - [x] `dsh.client.platform: web` + `exports["./client"]` → `dist/client.js`
 - [x] `exports["./typert"]` → `dist/typert.host.js`（typert-loader 自动注册 remote 调用）
 - [x] 代码无外发数据：插件不发起任何网络请求，只写工作区 `pastes/` 下的本地文件
-- [x] DSH peer 范围**多段并列**（`^0.1.5-rc.1 || ^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || ^0.2.3-alpha.4`）——**别改回单段**：dsh 在挂载前用 semver 逐个校验 `@deepseek-ai/dsh`/`@deepseek-ai/dsh-*` peer（带 `includePrerelease`），任一不满足就**整包拒绝加载**。单段 `^0.1.x` 会拒掉 0.2 线（官方桌面版在跑 0.2.0-rc.2）；写成区间（`>=0.1.5-rc.1 <0.3.0`）又会把**没测过的** 0.2.1+ 一并放行。多段并列 = 只放行实测过的线
+- [x] DSH peer 范围**多段并列**（`^0.1.5-rc.1 || ^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || >=0.2.3-alpha.2 <0.2.4-0`）——**别改回单段**：dsh 在挂载前用 semver 逐个校验 `@deepseek-ai/dsh`/`@deepseek-ai/dsh-*` peer（带 `includePrerelease`），任一不满足就**整包拒绝加载**。单段 `^0.1.x` 会拒掉 0.2 线（官方桌面版在跑 0.2.0-rc.2）；写成区间（`>=0.1.5-rc.1 <0.3.0`）又会把**没测过的** 0.2.1+ 一并放行。多段并列 = 只放行实测过的线（0.2.3 线按 alpha.2–alpha.4 实测放行；alpha.1 上游包自身启动即崩，未验）
 
 ## Dependencies pinned / 依赖锁定
 
-- `@deepseek-ai/dsh-tools`: `^0.1.5-rc.1 || ^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || ^0.2.3-alpha.4`（peerDependency — 多段并列，见上）
-- `@deepseek-ai/dsh-typert-protocol`: `^0.1.5-rc.1 || ^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || ^0.2.3-alpha.4`（peerDependency — 同上；RPC schema 那一层）
+- `@deepseek-ai/dsh-tools`: `^0.1.5-rc.1 || ^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || >=0.2.3-alpha.2 <0.2.4-0`（peerDependency — 多段并列，见上）
+- `@deepseek-ai/dsh-typert-protocol`: `^0.1.5-rc.1 || ^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || >=0.2.3-alpha.2 <0.2.4-0`（peerDependency — 同上；RPC schema 那一层）
 - `@deepseek-ai/cordis`: `^4.0.1` (peerDependency — host provides it; runtime import of `Service` resolves through the profile's node_modules).
 - `zod`: `^4.4.3` (Typert host schema instances, same line as in-box host remotes).
 
