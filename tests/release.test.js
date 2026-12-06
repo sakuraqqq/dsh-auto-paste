@@ -2093,3 +2093,29 @@ describe('public client API (issue #35) — the autoPaste service', () => {
     )
   })
 })
+
+// ── 0.2.3 compatibility matrix ───────────────────────────────────────────────
+describe('compatibility range — the tested 0.2.3 alphas', () => {
+  const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8'))
+  const range = pkg.dsh.compatibility.dsh
+
+  test('the range names the tested alphas and keeps every peer in sync', () => {
+    assert.ok(
+      range.includes('>=0.2.3-alpha.2 <0.2.4-0'),
+      'the range must admit the tested 0.2.3 alphas from alpha.2',
+    )
+    assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tools'], range)
+    assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-typert-protocol'], range)
+  })
+
+  test('dshReleases records exactly the alphas the matrix verified', () => {
+    for (const version of ['0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4']) {
+      assert.equal(pkg.dsh.compatibility.dshReleases[version], 'compatible', version)
+    }
+    assert.equal(
+      pkg.dsh.compatibility.dshReleases['0.2.3-alpha.1'],
+      undefined,
+      'alpha.1 is broken upstream (ESM export) — it must not be recorded as compatible',
+    )
+  })
+})
