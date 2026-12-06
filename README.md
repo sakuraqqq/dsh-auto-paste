@@ -44,7 +44,7 @@ dsh plugin --profile web add dsh-auto-paste
 
 ## Release / 发布状态
 
-- **npm**：[npm 页面](https://www.npmjs.com/package/dsh-auto-paste) —— 官方源 `registry.npmjs.org`。发版策略：新版本先发到 `dist-tag: next` 观察，再人工转为 `latest`。**当前 `0.4.1`**（`latest` 与 `next` 一致）。
+- **npm**：[npm 页面](https://www.npmjs.com/package/dsh-auto-paste) —— 官方源 `registry.npmjs.org`。发版策略：新版本先发到 `dist-tag: next` 观察，再人工转为 `latest`。**当前 `0.4.2` 已发到 `next`（观察中）；`latest` 仍为 `0.4.1`**。
 - **源仓库**：`https://github.com/sakuraqqq/dsh-auto-paste`（tag 与版本号一一对应）。
 - **许可**：MIT（见下）。
 - **同步提示**：npm 发布后国内镜像（npmmirror）同步有几秒到几分钟延迟，以官方 registry 为准。
