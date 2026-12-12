@@ -2104,6 +2104,7 @@ describe('compatibility range — the tested 0.2.3 alphas', () => {
       range.includes('>=0.2.3-alpha.2 <0.2.4-0'),
       'the range must admit the tested 0.2.3 alphas from alpha.2',
     )
+    assert.ok(range.includes('^0.3.0-rc.1'), 'the range must admit the tested 0.3.0-rc.1')
     assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tools'], range)
     assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-typert-protocol'], range)
   })
@@ -2117,5 +2118,6 @@ describe('compatibility range — the tested 0.2.3 alphas', () => {
       undefined,
       'alpha.1 is broken upstream (ESM export) — it must not be recorded as compatible',
     )
+    assert.equal(pkg.dsh.compatibility.dshReleases['0.3.0-rc.1'], 'compatible')
   })
 })
