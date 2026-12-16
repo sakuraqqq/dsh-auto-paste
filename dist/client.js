@@ -70,8 +70,8 @@ window.__ModuleLoader__.load({
     // timeout and then claim a "save failed" for a request nobody received.
     let hostOk = null
     let hostProbeTimer = null
-    // The sessions runtime: the paste path resolves the owning session, and the
-    // slot component latches the identity it was rendered for.
+    // The sessions runtime: clipboard pastes resolve their composer instance from
+    // the DOM; the programmatic API reads the main-view selection here.
     let sessionsRef = null
     // betterSidebar (OPTIONAL) is observed for PRESENCE only — see adoptBetterSidebar.
     // A live reference is deliberately NOT kept: this plugin no longer calls that
@@ -446,21 +446,151 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // ---- per-composer-instance bindings -------------------------------------
+    // A page can mount several live composers at once (the main conversation and
+    // right-sidebar embedded chats are the common pair). "Which session am I"
+    // belongs to the composer DOM node that received the paste, never to a
+    // module-level "last mounted" value. Each SidebarHint instance registers the
+    // composer card containing its hidden anchor here; unmount removes the entry,
+    // and a revision bump when the bound session changes invalidates any lease
+    // taken before that change.
+    const composerInstances = new Map()
+    let composerAnchorWarned = false
+
+    function createComposerRecord() {
+      return { root: null, sessionId: null, actions: null, alive: false, revision: 0 }
+    }
+
+    function isComposerCard(node) {
+      return typeof node.hasAttribute === 'function' && node.hasAttribute('data-composer-card')
+    }
+
+    function containsEditableComposer(node) {
+      if (typeof node.querySelector !== 'function') return false
+      try {
+        return (
+          node.querySelector(
+            '[data-input-scroll] [contenteditable="true"], textarea[data-phase]',
+          ) !== null
+        )
+      } catch {
+        return false
+      }
+    }
+
     /**
-     * Resolve the composer's insertion parts for one session, or null when any of
-     * them is missing.
-     *
-     * Extracted rather than inlined because of the complexity gate: five sequential
-     * guards inside one function read as cyc 16 to ESLint (optional chaining counts
-     * there), so the capability walk lives here and the editing attempt stays flat.
-     * The session PAIRING is checked first: actions latched from another session can
-     * never address this one's composer.
+     * The composer card that owns this overlay anchor. DSH 0.3.0 marks it
+     * data-composer-card. Older lines are covered by climbing to the nearest
+     * ancestor that actually contains an editable composer.
      */
-    function composerInsertion(ctx, sessionId) {
-      // Every one of these five answers "no chip today" for a different reason, and
-      // the fallback is safe — but it used to happen in TOTAL silence, so a chip that
-      // quietly stopped working left nothing to debug with. Report once (not per
-      // paste) and keep the same null contract for the caller.
+    function composerRootOfAnchor(anchor) {
+      let node = anchor?.parentElement ?? null
+      while (node) {
+        if (isComposerCard(node) || containsEditableComposer(node)) return node
+        node = node.parentElement ?? null
+      }
+      return null
+    }
+
+    function bindComposerRecord(record, anchor) {
+      const root = composerRootOfAnchor(anchor)
+      if (root === null) {
+        if (!composerAnchorWarned) {
+          composerAnchorWarned = true
+          console.warn(
+            `[${PACKAGE}] composer overlay has no owning composer card — pastes here stay native`,
+          )
+        }
+        return
+      }
+      if (!record.alive || record.root !== root) record.revision += 1
+      const previous = composerInstances.get(root)
+      if (previous !== undefined && previous !== record) {
+        previous.alive = false
+        previous.revision += 1
+      }
+      record.root = root
+      record.alive = true
+      composerInstances.set(root, record)
+    }
+
+    function releaseComposerRecord(record) {
+      if (!record.alive) return
+      if (record.root !== null && composerInstances.get(record.root) === record) {
+        composerInstances.delete(record.root)
+      }
+      record.alive = false
+      record.root = null
+      record.sessionId = null
+      record.actions = null
+      record.revision += 1
+    }
+
+    function updateComposerRecord(record, offeredSession, offeredActions) {
+      const next =
+        offeredSession === undefined || offeredSession === null || String(offeredSession) === ''
+          ? null
+          : String(offeredSession)
+      if (record.sessionId !== next) record.revision += 1
+      record.sessionId = next
+      record.actions =
+        offeredActions === undefined || offeredActions === null ? null : offeredActions
+    }
+
+    /** Freeze which composer instance one async edit belongs to. */
+    function captureComposer(record) {
+      if (record === undefined || record === null) return null
+      if (!record.alive || record.root === null || record.sessionId === null) return null
+      return { record, root: record.root, sessionId: record.sessionId, revision: record.revision }
+    }
+
+    function liveComposer(lease) {
+      const record = lease?.record
+      if (record === undefined || !record.alive) return null
+      if (
+        record.root !== lease.root ||
+        record.sessionId !== lease.sessionId ||
+        record.revision !== lease.revision
+      ) {
+        return null
+      }
+      return record
+    }
+
+    /** The composer instance containing the element a paste event actually targeted. */
+    function composerForTarget(target) {
+      let node = target
+      let depth = 0
+      while (node && depth < 128) {
+        const record = composerInstances.get(node)
+        if (record !== undefined && record.alive) return record
+        node = node.parentElement
+        depth += 1
+      }
+      return null
+    }
+
+    /** Prefer the main-view composer when the programmatic API asks for the active session. */
+    function composerForSession(sessionId) {
+      let fallback = null
+      for (const [root, record] of composerInstances) {
+        if (!record.alive || record.sessionId !== sessionId) continue
+        const nested =
+          typeof root.closest === 'function' &&
+          root.closest('[data-sidebar-chat], [data-sidebar-right-panel]') !== null
+        if (!nested) return record
+        if (fallback === null) fallback = record
+      }
+      return fallback
+    }
+
+    /**
+     * Resolve the insertion parts for one captured composer instance, or null
+     * when any capability is missing. The lease is checked first: an unmounted
+     * instance, a session switch, or a different DOM card can never receive this
+     * edit. Report each miss once (not per paste) and keep the flat null contract.
+     */
+    function composerInsertion(ctx, lease) {
       const miss = (why) => {
         if (!insertionMissWarned) {
           insertionMissWarned = true
@@ -470,13 +600,17 @@ window.__ModuleLoader__.load({
         }
         return null
       }
-      if (slotInput === null) return miss('the composer slot is not mounted')
-      if (slotInput.sessionId !== sessionId) return miss('another session owns this composer')
+      if (lease === null || lease === undefined) return miss('no composer instance was captured')
+      const record = liveComposer(lease)
+      if (record === null) {
+        return miss('the composer instance was unmounted or now belongs to another session')
+      }
+      if (record.actions === null) return miss('the composer did not provide input actions')
       const input = ctx.get('conversation')?.input
       if (!input) return miss('the conversation.input facade is unavailable')
-      const scope = sessionsRef?.scope?.(sessionId)
+      const scope = sessionsRef?.scope?.(lease.sessionId)
       if (!scope) return miss('no session scope for this session id')
-      return { input, scope, actions: slotInput.actions }
+      return { input, scope, actions: record.actions }
     }
 
     /**
@@ -493,10 +627,14 @@ window.__ModuleLoader__.load({
      * SPANS, not draft text. `true` is the fail-safe answer: an extra space is harmless,
      * a missing boundary costs the whole feature.
      */
-    function needsBoundarySpace() {
-      const root = document.querySelector('[data-input-scroll] [contenteditable="true"]')
+    function needsBoundarySpace(lease) {
+      const card = lease?.root
+      const root =
+        card && typeof card.querySelector === 'function'
+          ? card.querySelector('[data-input-scroll] [contenteditable="true"]')
+          : null
       const selection = window.getSelection()
-      if (root === null || selection === null || selection.rangeCount === 0) return true
+      if (!root || selection === null || selection.rangeCount === 0) return true
       const caret = selection.getRangeAt(0)
       if (!root.contains(caret.startContainer)) return true
       const before = document.createRange()
@@ -525,13 +663,13 @@ window.__ModuleLoader__.load({
      * throw all answer false, and the caller keeps the text path.
      *
      * @param ctx - plugin context, for the service lookups below.
-     * @param sessionId - the session that owns the composer on screen.
+     * @param lease - the captured composer instance that owns the draft to edit.
      * @param path - workspace-relative path of the saved paste.
      * @param chars - UTF-16 length of the saved text, for the chip's size suffix.
      * @returns whether the chip really landed in the draft.
      */
-    async function insertReferenceChip(ctx, sessionId, path, chars, options) {
-      const parts = composerInsertion(ctx, sessionId)
+    async function insertReferenceChip(ctx, lease, path, chars, options) {
+      const parts = composerInsertion(ctx, lease)
       if (parts === null) return false
       const chip = referenceChipOf(path, chars)
       try {
@@ -580,7 +718,7 @@ window.__ModuleLoader__.load({
         // needsBoundarySpace). It has to be a CHARACTER of its own, never part of the
         // chip: the chip's span is replaced by the bare mention at send time, so a space
         // carried inside it would vanish exactly when it is needed.
-        if (needsBoundarySpace() && typeof composer.insertText === 'function') {
+        if (needsBoundarySpace(lease) && typeof composer.insertText === 'function') {
           composer.insertText(' ', parts.actions.captureInsertion())
         }
         // Re-captured AFTER that edit: the space moved the draft revision, and
@@ -597,39 +735,77 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The session identity the hint was RENDERED for, latched from the slot props.
+     * The main-view session right now, or null when there is none. Used ONLY by
+     * the programmatic autoPaste API; clipboard pastes take their identity from
+     * the composer instance that received the event (see composerForTarget).
      *
-     * Two shapes, measured against both lines: dsh 0.1.5 rode the selection on the
-     * list snapshot (`list.getSnapshot().current`); 0.1.7 moved the selection out of
-     * ClientSessions and dropped that field entirely, but every `scope: 'session'`
-     * slot component is handed the Session identity as a prop instead
-     * (`SessionStandardProps.sessionId`). The hint lives in exactly such a slot
-     * (`conversation.input.overlay`, scope 'session') and is rendered for the
-     * composer on screen; the paste path resolves the same identity through
-     * `currentSessionId()` below.
+     * dsh 0.1.5 published `snapshot.current`. 0.1.7 removed it; 0.3.0 exposes the
+     * main-view selection as `byId[id].retainedBy.mainView > 0`. Reading either
+     * shape here never influences which composer a paste writes into.
      */
-    let slotSessionId = null
+    function readSessionListSnapshot() {
+      try {
+        return sessionsRef?.list?.getSnapshot?.() ?? null
+      } catch {
+        return null
+      }
+    }
+
+    function nonEmptySessionId(value) {
+      if (value === undefined || value === null || String(value) === '') return null
+      return String(value)
+    }
+
+    function legacySelectionOf(snapshot) {
+      return nonEmptySessionId(snapshot?.current)
+    }
 
     /**
-     * The same latch for the Session's PUBLIC INPUT ACTIONS
-     * (`SessionStandardProps.inputActions`), paired with the session they were
-     * rendered for.
-     *
-     * `captureInsertion()` is the only sanctioned source of the revision-guarded
-     * `TokenSpan` that `insertReference` CAS-checks — the caret lives in the
-     * shell's Lexical editor, so a plugin cannot compute that span from outside.
-     * The PAIRING is what keeps a session switch honest: a latch from the previous
-     * session answers nothing for the new one (see insertReferenceChip), and the
-     * paste falls back to the text reference.
+     * Only dsh 0.1.5 publishes the selected session as snapshot.current. Its
+     * composer overlay receives no sessionId prop, so an unbound paste there
+     * uses this single browser-selected session as the narrow legacy fallback.
+     * Later lines (0.1.7+) never reach it: they bind through the DOM instance.
      */
-    let slotInput = null
+    function legacyCurrentSessionId() {
+      return legacySelectionOf(readSessionListSnapshot())
+    }
 
-    /** The agent session on screen right now, or null when there is none. */
+    function hasMainViewRetention(row) {
+      return row !== null && typeof row === 'object' && (row.retainedBy?.mainView ?? 0) > 0
+    }
+
+    function mainViewSessionId(snapshot) {
+      const rows = snapshot?.byId
+      if (rows === null || rows === undefined || typeof rows !== 'object') return null
+      for (const [id, row] of Object.entries(rows)) {
+        if (hasMainViewRetention(row)) return String(row.id ?? id)
+      }
+      return null
+    }
+
+    /**
+     * The main-view session right now, or null when there is none. Used ONLY by
+     * the programmatic autoPaste API; clipboard pastes take their identity from
+     * the composer instance that received the event (see pasteOwnerFor).
+     * dsh 0.1.5 publishes snapshot.current; 0.3.0 marks the selected session with
+     * byId[id].retainedBy.mainView > 0 instead.
+     */
     function currentSessionId() {
-      const current = sessionsRef?.list?.getSnapshot?.().current
-      if (current) return String(current)
-      // 0.1.7 path: no `current` on the snapshot any more — use the slot identity.
-      return slotSessionId
+      const snapshot = readSessionListSnapshot()
+      return legacySelectionOf(snapshot) ?? mainViewSessionId(snapshot)
+    }
+
+    /**
+     * Resolve who receives one clipboard paste. A bound composer instance wins;
+     * only when none is bound does a real legacy snapshot.current apply (0.1.5
+     * has no per-composer session prop). Returns the instance lease separately
+     * from the session id so chip insertion can verify the same DOM card later.
+     */
+    function pasteOwnerFor(target) {
+      const lease = captureComposer(composerForTarget(target))
+      if (lease !== null) return { lease, sessionId: lease.sessionId }
+      const legacySessionId = legacyCurrentSessionId()
+      return legacySessionId === null ? null : { lease: null, sessionId: legacySessionId }
     }
 
     // The one-shot sidebar annotation — everything the pill left behind. No border,
@@ -719,20 +895,23 @@ window.__ModuleLoader__.load({
         readSidebar,
       )
       const [open, setOpen] = React.useState(false)
-      // dsh 0.1.7 delivers the Session identity through these props; latch it for the
-      // paste path (see slotSessionId). An effect, not a render-time write: render
-      // stays free of side effects, and the latch is idempotent.
+      // Each mounted composer renders its own SidebarHint instance. The identity
+      // and the public input actions belong to THIS instance and its DOM card;
+      // the hidden anchor lets the paste handler find the instance from event.target.
       const offeredSession = props === undefined || props === null ? undefined : props.sessionId
       const offeredActions = props === undefined || props === null ? undefined : props.inputActions
+      const anchorRef = React.useRef(null)
+      const composerRef = React.useRef(null)
+      if (composerRef.current === null) composerRef.current = createComposerRecord()
+
       React.useEffect(() => {
-        if (offeredSession === undefined || offeredSession === null) return
-        slotSessionId = String(offeredSession)
-        // Paired latch: the actions belong to the session they were rendered for,
-        // so a session switch cannot leave them addressable by the new one.
-        slotInput =
-          offeredActions === undefined || offeredActions === null
-            ? null
-            : { sessionId: slotSessionId, actions: offeredActions }
+        const record = composerRef.current
+        bindComposerRecord(record, anchorRef.current)
+        return () => releaseComposerRecord(record)
+      }, [])
+
+      React.useEffect(() => {
+        updateComposerRecord(composerRef.current, offeredSession, offeredActions)
       }, [offeredSession, offeredActions])
       // WHICH conversation this annotation is on screen for. A LOCAL latch, not a
       // derived value: the offer is consumed the moment it renders (below), so the
@@ -754,21 +933,34 @@ window.__ModuleLoader__.load({
         // left standing for the next conversation is what leaked the hint there.
         consumeSidebarHint()
       }, [mine, myKey])
+      // The anchor is always rendered: it is how this instance is found from the
+      // real composer DOM. hidden keeps it out of layout and accessibility.
+      const anchor = React.createElement('span', {
+        ref: anchorRef,
+        hidden: true,
+        'aria-hidden': true,
+        'data-dsh-auto-paste-anchor': '',
+      })
       // The local latch — not the consumed flag — keeps this annotation on screen.
-      if (!open || shownFor !== myKey) return null
+      if (!open || shownFor !== myKey) return anchor
       return React.createElement(
-        'div',
-        { className: 'dsh-auto-paste-hint' },
-        React.createElement('span', { className: 'dsh-auto-paste-hint-text' }, SIDEBAR_HINT_TEXT),
+        React.Fragment,
+        null,
+        anchor,
         React.createElement(
-          'button',
-          {
-            type: 'button',
-            className: 'dsh-auto-paste-hint-close',
-            title: '知道了，不再提示',
-            onClick: () => setOpen(false),
-          },
-          '×',
+          'div',
+          { className: 'dsh-auto-paste-hint' },
+          React.createElement('span', { className: 'dsh-auto-paste-hint-text' }, SIDEBAR_HINT_TEXT),
+          React.createElement(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-auto-paste-hint-close',
+              title: '知道了，不再提示',
+              onClick: () => setOpen(false),
+            },
+            '×',
+          ),
         ),
       )
     }
@@ -1343,13 +1535,14 @@ window.__ModuleLoader__.load({
           return
         }
 
-        // The session that owns this composer; no session means no workspace to
-        // write into — plain paste. Resolved through the ONE helper, which knows
-        // both lines (0.1.5 list.current, 0.1.7 slot identity): reading the
-        // snapshot here directly is what silently disabled every large paste on
-        // 0.1.7, where that field no longer exists.
-        const sessionId = currentSessionId()
-        if (sessionId === null) return
+        // The session that owns THIS composer instance, resolved from the element
+        // that actually received the paste. A page-wide / last-mounted latch is
+        // wrong here: right-sidebar chats mount additional composers in the same
+        // document, and the user can paste in any of them. No bound instance means
+        // no known target, so leave the event native instead of guessing.
+        const owner = pasteOwnerFor(target)
+        if (owner === null) return
+        const { lease, sessionId } = owner
         // The host reads the session's cwd from its session store; this client
         // only sends a placeholder so the typert descriptor sees the field, then
         // falls back to the registry's sessionIds routing.
@@ -1373,7 +1566,7 @@ window.__ModuleLoader__.load({
             // Preferred: the composer's own atomic chip — filename + size, one
             // Backspace to remove, click to preview. The chip owns both verbs, so no
             // pill is published any more; the only follow-up is the one-shot hint.
-            if (await insertReferenceChip(ctx, sessionId, result.path, result.chars)) {
+            if (await insertReferenceChip(ctx, lease, result.path, result.chars)) {
               console.log(
                 `[${PACKAGE}] saved paste (${result.chars} chars) -> ${result.path} as an atomic reference chip`,
               )
@@ -1486,10 +1679,10 @@ window.__ModuleLoader__.load({
       }
 
       /** Insert the chip for a saved file; a changed draft is reported, never forced. */
-      async function attachChip(ctx, sessionId, result, baseline) {
+      async function attachChip(ctx, lease, result, baseline) {
         let inserted = false
         try {
-          inserted = await insertReferenceChip(ctx, sessionId, result.path, result.chars, {
+          inserted = await insertReferenceChip(ctx, lease, result.path, result.chars, {
             baselineRev: baseline?.draftRev,
           })
         } catch (error) {
@@ -1499,7 +1692,7 @@ window.__ModuleLoader__.load({
           )
         }
         if (inserted || baseline === undefined) return { inserted, reason: undefined }
-        const now = composerInsertion(ctx, sessionId)?.actions?.captureInsertion?.()
+        const now = composerInsertion(ctx, lease)?.actions?.captureInsertion?.()
         return {
           inserted,
           reason:
@@ -1532,9 +1725,12 @@ window.__ModuleLoader__.load({
         if (sessionId === null) {
           throw new Error('autoPaste.saveText: no active session')
         }
-        // Pin the draft too: the save and the reference serialization are async, and
-        // the caller asked for a side effect on the composer as it was NOW.
-        const baseline = composerInsertion(ctx, sessionId)?.actions?.captureInsertion?.()
+        // Pin the composer instance and its draft too: the save and the reference
+        // serialization are async, and the caller asked for a side effect on the
+        // main-view composer as it was NOW.
+        const lease = captureComposer(composerForSession(sessionId))
+        const baseline =
+          lease === null ? undefined : composerInsertion(ctx, lease)?.actions?.captureInsertion?.()
         let result
         try {
           result = await savePaste(connection, sessionId, text, '.')
@@ -1545,7 +1741,7 @@ window.__ModuleLoader__.load({
         }
         // Best effort: a missing or busy composer still leaves the file on disk,
         // and the caller is told so via inserted/via instead of a fake success.
-        const { inserted, reason } = await attachChip(ctx, sessionId, result, baseline)
+        const { inserted, reason } = await attachChip(ctx, lease, result, baseline)
         return {
           apiVersion: 1,
           path: result.path,
