@@ -503,7 +503,7 @@ describe('static regression guards — past bugs must not resurrect', () => {
     const src = readFileSync(join(PKG_ROOT, 'src', 'client.js'), 'utf8')
     const start = src.indexOf('async function insertReferenceChip')
     assert.ok(start >= 0, 'insertReferenceChip must exist')
-    const fn = src.slice(start, src.indexOf('let slotSessionId = null', start))
+    const fn = src.slice(start, src.indexOf('function SidebarHint', start))
     // Both of dsh's reference scans anchor on `(^|\s)`: the composer's TEXT_REF_RE
     // (dsh-client-ui-conversation) and the transcript's projectUserText
     // (dsh-client-ui-primitives). A mention glued to the character in front of it is
@@ -511,8 +511,8 @@ describe('static regression guards — past bugs must not resurrect', () => {
     // 2026-10-02 report ("发出去变纯文本了", mention glued to 说/是).
     assert.match(
       fn,
-      /if \(needsBoundarySpace\(\) && typeof composer\.insertText === 'function'\)/,
-      'the insertion checks the boundary it is about to violate, behind a capability probe',
+      /if \(needsBoundarySpace\(lease\) && typeof composer\.insertText === 'function'\)/,
+      'the insertion checks the boundary it is about to violate, for the captured composer instance, behind a capability probe',
     )
     assert.match(
       fn,
@@ -527,8 +527,8 @@ describe('static regression guards — past bugs must not resurrect', () => {
     const helper = src.slice(src.indexOf('function needsBoundarySpace'), start)
     assert.match(
       helper,
-      /document\.querySelector\('\[data-input-scroll\] \[contenteditable="true"\]'\)/,
-      'the character before the caret is read from the composer DOM (the facade exposes spans, not text)',
+      /card\.querySelector\('\[data-input-scroll\] \[contenteditable="true"\]'\)/,
+      'the character before the caret is read from the captured composer card DOM (the facade exposes spans, not text)',
     )
     assert.match(helper, /if \(text === ''\) return false/, 'the draft start is a valid boundary')
     assert.match(
@@ -547,7 +547,7 @@ describe('static regression guards — past bugs must not resurrect', () => {
     const src = readFileSync(join(PKG_ROOT, 'src', 'client.js'), 'utf8')
     const start = src.indexOf('async function insertReferenceChip')
     assert.ok(start >= 0, 'insertReferenceChip must exist')
-    const fn = src.slice(start, src.indexOf('let slotSessionId = null', start))
+    const fn = src.slice(start, src.indexOf('function SidebarHint', start))
     // A chip whose source has no registered serializer makes the message
     // UNSENDABLE ("no serializer for reference source") — strictly worse than a
     // plain-text reference. So the registry the SUBMIT path reads is asked first,
@@ -561,21 +561,24 @@ describe('static regression guards — past bugs must not resurrect', () => {
     assert.match(fn, /typeof modelText !== 'string'/, 'a non-answer refuses the chip path')
     assert.match(fn, /try \{/, 'a refused or throwing facade must not escape')
     assert.match(fn, /return false/, 'and it answers false so the caller keeps the text path')
-    // The capability walk lives one function up (the complexity gate moved it there),
-    // and it checks the session PAIRING first: actions latched for another session
-    // must never be able to address this one's composer.
+    // The capability walk lives one function up (the complexity gate moved it there).
+    // It resolves the captured composer INSTANCE through its lease; a lease from an
+    // unmounted/replaced instance, or from before a session switch, must refuse.
     const guardStart = src.indexOf('function composerInsertion')
     assert.ok(guardStart >= 0, 'composerInsertion must exist')
     const guard = src.slice(guardStart, start)
+    assert.match(guard, /const record = liveComposer\(lease\)/, 'the lease is resolved per call')
+    assert.match(guard, /if \(record === null\)/, 'a stale or unmounted instance refuses')
+    assert.match(guard, /record\.actions === null/, 'missing per-instance actions refuse')
     assert.match(
       guard,
-      /slotInput\.sessionId !== sessionId/,
-      'a latch from another session refuses',
+      /return \{ input, scope, actions: record\.actions \}/,
+      'the captured instance identity, scope and actions ride together',
     )
-    assert.match(
-      guard,
-      /return \{ input, scope, actions: slotInput\.actions \}/,
-      'and all three parts ride together',
+    assert.doesNotMatch(
+      src,
+      /\bslotInput\b|\bslotSessionId\b/,
+      'no module-level latch may remain to be overwritten by another composer instance',
     )
   })
 
@@ -1050,21 +1053,33 @@ describe('review batch A/B (2026-09-12) — release pipeline, wire cap, client h
     )
   })
 
-  // A4 — the insertion path belongs to ONE session: a latch taken from the previous
-  // session's composer must never be able to edit the one on screen (composerInsertion
-  // refuses it, and the paste then falls back to the text reference).
-  test('the paste path is bound to the session that owns the composer', () => {
+  // A4 — the insertion path belongs to the composer instance that received the paste:
+  // identity + input actions are captured per DOM card, and an async edit is checked
+  // against that lease (unmount / session switch invalidates it, falling back to text).
+  test('the paste path is bound to the composer instance that actually received it', () => {
     const src = readClient()
     assert.match(
       src,
-      /slotInput\.sessionId !== sessionId/,
-      'the latched input actions are refused for any other session',
+      /function composerForTarget\(target\)/,
+      'the owning instance comes from the event target DOM',
     )
     assert.match(
       src,
-      /sessionsRef = sessions/,
-      'apply() must capture the sessions runtime so the comparison has a source',
+      /const owner = pasteOwnerFor\(target\)/,
+      'the paste listener resolves its own target, not a page-wide selection',
     )
+    assert.match(
+      src.slice(src.indexOf('function pasteOwnerFor'), src.indexOf('function SidebarHint')),
+      /const lease = captureComposer\(composerForTarget\(target\)\)/,
+      'identity and actions are frozen together for the async save',
+    )
+    assert.match(
+      src.slice(src.indexOf('function liveComposer'), src.indexOf('function composerForTarget')),
+      /record\.root !== lease\.root[\s\S]*record\.sessionId !== lease\.sessionId[\s\S]*record\.revision !== lease\.revision/,
+      'a lease from another card, another session, or a later revision is refused',
+    )
+    assert.match(src, /sessionsRef = sessions/, 'apply() must capture the sessions runtime')
+    assert.doesNotMatch(src, /\bslotInput\b|\bslotSessionId\b/, 'no shared latch remains')
   })
 
   // B1 — pastes can hold sensitive text: private dir/file modes on POSIX
@@ -1469,46 +1484,116 @@ describe('large pastes survive dsh 0.1.7 dropping list.current (2026-09-29)', ()
   // `current` (0.1.5 declared `current: SessionId | undefined`). A direct read
   // answered undefined, so the listener returned without a word: the raw text
   // landed in the composer, nothing was saved, and nothing was logged.
-  test('the paste listener never reads the list snapshot itself', () => {
+  test('the paste listener resolves its actual composer target and never reads list.current', () => {
     const src = readClient()
+    const listener = from(src, 'const onPaste = (event)', 2800)
     assert.doesNotMatch(
-      from(src, 'const onPaste = (event)', 2200),
+      listener,
       /getSnapshot/,
-      'reading it here is the 0.1.7 silent passthrough: no field, no save, no complaint',
+      'reading the list snapshot here is the 0.1.7 silent passthrough and the multi-composer misattribution',
+    )
+    const head = from(src, 'const owner = pasteOwnerFor(target)', 220)
+    assert.match(
+      head,
+      /if \(owner === null\) return/,
+      'no bound instance and no legacy selection means the event stays native — never guess',
+    )
+    const resolver = from(src, 'function pasteOwnerFor(target)', 700)
+    assert.match(
+      resolver,
+      /captureComposer\(composerForTarget\(target\)\)/,
+      'the event target gives the concrete instance',
     )
     assert.match(
-      from(src, 'const sessionId = currentSessionId()', 160),
-      /if \(sessionId === null\) return/,
-      'the listener consumes the helper and still refuses without a session',
+      resolver,
+      /legacyCurrentSessionId\(\)/,
+      'only the 0.1.5 snapshot.current line is a legacy fallback',
     )
     assert.equal(
-      count(src, /getSnapshot\?\.\(\)\.current/g),
+      count(src, /getSnapshot\?\.\(\)/g),
       1,
-      'and the one guarded read stays inside the helper',
+      'the single guarded snapshot read lives inside readSessionListSnapshot only',
+    )
+    assert.match(
+      from(src, 'function legacyCurrentSessionId', 250),
+      /legacySelectionOf\(readSessionListSnapshot\(\)\)/,
+      'the legacy fallback uses that guarded read',
+    )
+    assert.match(
+      from(src, 'function legacySelectionOf', 200),
+      /snapshot\?\.current/,
+      'and only a real snapshot.current can be a legacy selection',
     )
   })
 
-  test('currentSessionId keeps the 0.1.5 selection and adds the 0.1.7 identity', () => {
-    const fn = from(readClient(), 'function currentSessionId', 400)
-    assert.match(fn, /getSnapshot\?\.\(\)\.current/, 'the 0.1.5 selection stays the first source')
-    assert.match(fn, /return slotSessionId/, 'and the 0.1.7 slot identity is the fallback')
+  test('currentSessionId serves the public API from legacy current or the 0.3 mainView retention', () => {
+    const src = readClient()
+    const fn = from(src, 'function currentSessionId', 500)
+    assert.match(
+      fn,
+      /legacySelectionOf\(snapshot\)/,
+      '0.1.5 selection stays recognised for the API',
+    )
+    assert.match(
+      fn,
+      /mainViewSessionId\(snapshot\)/,
+      'newer lines fall through to main-view retention',
+    )
+    assert.doesNotMatch(fn, /slotSessionId|slotInput/, 'the API helper is not a paste-path latch')
+    const retention = src.slice(
+      src.indexOf('function hasMainViewRetention'),
+      src.indexOf('function SidebarHint'),
+    )
+    assert.match(
+      retention,
+      /retainedBy\?\.mainView/,
+      '0.3.0 exposes the main-view selection through retention counts',
+    )
+    assert.doesNotMatch(
+      retention,
+      /slotSessionId|slotInput/,
+      'main-view resolution reads no composer latch',
+    )
   })
 
-  test('the hint latches the identity the slot rendered it with', () => {
-    const bar = from(readClient(), 'function SidebarHint(props)', 1400)
-    assert.match(bar, /props\.sessionId/, 'SessionStandardProps.sessionId is the 0.1.7 source')
-    assert.match(bar, /slotSessionId = String\(offeredSession\)/, 'latched for the paste path')
-    assert.match(bar, /React\.useEffect/, 'in an effect, so render stays side-effect free')
-    // The chip path needs the SAME props object for a second value: `inputActions`
-    // carries `captureInsertion()`, the only sanctioned source of the revision-
-    // guarded span `insertReference` CAS-checks. It is latched as a PAIR with the
-    // session so a switch cannot leave the old composer's actions addressable by
-    // the new session's paste.
-    assert.match(bar, /props\.inputActions/, 'SessionStandardProps.inputActions is the span source')
+  test('each SidebarHint instance registers its own props and composer DOM card', () => {
+    const bar = from(readClient(), 'function SidebarHint(props)', 3600)
+    assert.match(bar, /props\.sessionId/, 'SessionStandardProps.sessionId belongs to this instance')
     assert.match(
       bar,
-      /sessionId: slotSessionId, actions: offeredActions/,
-      'identity and actions are latched together, never independently',
+      /props\.inputActions/,
+      'SessionStandardProps.inputActions belongs to the same instance',
+    )
+    assert.match(bar, /React\.useRef\(null\)/, 'the instance owns its mutable binding record')
+    assert.match(
+      bar,
+      /React\.useEffect/,
+      'DOM registration runs in an effect, so render stays side-effect free',
+    )
+    assert.match(
+      bar,
+      /bindComposerRecord\(record, anchorRef\.current\)/,
+      'the hidden anchor binds to the card that contains it',
+    )
+    assert.match(
+      bar,
+      /return \(\) => releaseComposerRecord\(record\)/,
+      'unmount removes this instance binding',
+    )
+    assert.match(
+      bar,
+      /updateComposerRecord\(composerRef\.current, offeredSession, offeredActions\)/,
+      'identity and actions update together on this instance only',
+    )
+    assert.match(
+      bar,
+      /'data-dsh-auto-paste-anchor': ''/,
+      'an always-rendered anchor makes the instance discoverable from event.target',
+    )
+    assert.doesNotMatch(
+      bar,
+      /slotSessionId|slotInput/,
+      'no module-level latch is written from a slot instance',
     )
   })
 })
@@ -1827,7 +1912,7 @@ describe('0.2.2 — the one-shot hint is addressed to the session that raised it
     )
     assert.match(
       hint,
-      /if \(!open[^\n]*shownFor !== myKey\) return null/,
+      /if \(!open[^\n]*shownFor !== myKey\) return anchor/,
       'the guard needs BOTH the local open latch and the session key — dropping either regresses',
     )
   })
