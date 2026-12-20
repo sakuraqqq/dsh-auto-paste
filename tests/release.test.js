@@ -2205,5 +2205,6 @@ describe('compatibility range — the tested 0.2.3 alphas', () => {
     )
     assert.equal(pkg.dsh.compatibility.dshReleases['0.3.0-rc.1'], 'compatible')
     assert.equal(pkg.dsh.compatibility.dshReleases['0.3.0-rc.2'], 'compatible')
+    assert.equal(pkg.dsh.compatibility.dshReleases['0.3.0-rc.4'], 'compatible')
   })
 })
