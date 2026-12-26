@@ -133,9 +133,35 @@ async function savePasteTo(workspaceDir, text, now = /* @__PURE__ */ new Date(),
     chars: text.length
   };
 }
+function workspacePathOf(registry, workspace) {
+  if (typeof workspace.path === "string" && workspace.path.length > 0) return workspace.path;
+  const environments = registry.environments;
+  const environmentId = workspace.defaultEnvironmentId;
+  if (typeof environments?.mainDirectory !== "function" || environmentId === void 0) {
+    return void 0;
+  }
+  try {
+    const path = environments.mainDirectory(environmentId);
+    return typeof path === "string" && path.length > 0 ? path : void 0;
+  } catch {
+    return void 0;
+  }
+}
 function registeredWorkspaces(ctx) {
   const registry = ctx.get("workspaceRegistry");
-  return registry?.list();
+  if (typeof registry?.list !== "function") return void 0;
+  const raw = registry.list();
+  if (!Array.isArray(raw)) return void 0;
+  const workspaces = [];
+  for (const workspace of raw) {
+    const path = workspacePathOf(registry, workspace);
+    if (path === void 0) continue;
+    workspaces.push({
+      path,
+      sessionIds: Array.isArray(workspace.sessionIds) ? workspace.sessionIds : []
+    });
+  }
+  return workspaces;
 }
 function workspaceRefusal(reason, workspaces, sessionId) {
   const who = sessionId === void 0 ? "this call carried no session id" : `session "${sessionId}"`;
