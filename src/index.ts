@@ -419,20 +419,66 @@ export async function savePasteTo(workspaceDir: string, text: string, now: Date 
   }
 }
 
-/** Structural view of the host workspace registry (no dependency needed). */
+/** Structural view of one registered workspace after directory normalization. */
 interface WorkspaceLike {
   path: string
   sessionIds: readonly string[]
 }
 
-interface WorkspaceRegistryLike {
-  list(): WorkspaceLike[]
+/**
+ * Shape exposed by workspaceRegistry.list(). Through dsh 0.3 each workspace
+ * owned a `path` string. dsh 0.4.0-rc.1 removed it: a workspace names its
+ * `defaultEnvironmentId`, and the registry's environments store resolves the
+ * main directory. Keep both shapes structural so the host imports no dsh types.
+ */
+interface RegisteredWorkspaceLike {
+  readonly path?: unknown
+  readonly defaultEnvironmentId?: unknown
+  readonly sessionIds?: readonly string[]
 }
 
-/** The registered workspaces, or undefined when the host exposes no registry. */
+interface WorkspaceRegistryLike {
+  list(): readonly RegisteredWorkspaceLike[]
+  readonly environments?: {
+    mainDirectory(id: unknown): string
+  }
+}
+
+/** Resolve one workspace's directory across both registry layouts. */
+function workspacePathOf(
+  registry: WorkspaceRegistryLike,
+  workspace: RegisteredWorkspaceLike,
+): string | undefined {
+  if (typeof workspace.path === 'string' && workspace.path.length > 0) return workspace.path
+  const environments = registry.environments
+  const environmentId = workspace.defaultEnvironmentId
+  if (typeof environments?.mainDirectory !== 'function' || environmentId === undefined) {
+    return undefined
+  }
+  try {
+    const path = environments.mainDirectory(environmentId)
+    return typeof path === 'string' && path.length > 0 ? path : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The registered workspaces with concrete directories, or undefined without a registry. */
 function registeredWorkspaces(ctx: Context): WorkspaceLike[] | undefined {
   const registry = ctx.get('workspaceRegistry') as WorkspaceRegistryLike | undefined
-  return registry?.list()
+  if (typeof registry?.list !== 'function') return undefined
+  const raw = registry.list()
+  if (!Array.isArray(raw)) return undefined
+  const workspaces: WorkspaceLike[] = []
+  for (const workspace of raw) {
+    const path = workspacePathOf(registry, workspace)
+    if (path === undefined) continue
+    workspaces.push({
+      path,
+      sessionIds: Array.isArray(workspace.sessionIds) ? workspace.sessionIds : [],
+    })
+  }
+  return workspaces
 }
 
 /**

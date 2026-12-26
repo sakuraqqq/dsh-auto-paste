@@ -1,6 +1,6 @@
 {
   "name": "dsh-auto-paste",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "dsh-auto-paste — 长文粘贴自动落盘为工作区文件，输入框只留一张引用卡片，模型只收到一行引用。A DeepSeek Harness plugin: long pastes become workspace files plus one reference chip.",
   "repository": {
     "type": "git",
@@ -46,7 +46,7 @@
       ]
     },
     "compatibility": {
-      "dsh": "^0.1.5-rc.1 || ^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || >=0.2.3-alpha.2 <0.2.4-0 || ^0.3.0-rc.1",
+      "dsh": "^0.1.5-rc.1 || ^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || >=0.2.3-alpha.2 <0.2.4-0 || ^0.3.0-rc.1 || ^0.4.0-rc.1",
       "dshReleases": {
         "0.1.5-rc.2": "compatible",
         "0.1.7-rc.2": "compatible",
@@ -65,7 +65,8 @@
         "0.2.3-alpha.4": "compatible",
         "0.3.0-rc.1": "compatible",
         "0.3.0-rc.2": "compatible",
-        "0.3.0-rc.4": "compatible"
+        "0.3.0-rc.4": "compatible",
+        "0.4.0-rc.1": "compatible"
       },
       "profiles": [
         "web"
@@ -87,8 +88,8 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-tools": "^0.1.5-rc.1 || ^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || >=0.2.3-alpha.2 <0.2.4-0 || ^0.3.0-rc.1",
-    "@deepseek-ai/dsh-typert-protocol": "^0.1.5-rc.1 || ^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || >=0.2.3-alpha.2 <0.2.4-0 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-tools": "^0.1.5-rc.1 || ^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || >=0.2.3-alpha.2 <0.2.4-0 || ^0.3.0-rc.1 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "^0.1.5-rc.1 || ^0.2.0-rc.2 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || >=0.2.3-alpha.2 <0.2.4-0 || ^0.3.0-rc.1 || ^0.4.0-rc.1",
     "@deepseek-ai/schemastery": "^3.18.2"
   },
   "devDependencies": {

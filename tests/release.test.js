@@ -262,6 +262,59 @@ describe('resolveWorkspaceDir — strict session→workspace routing (no silent 
   })
 })
 
+describe('resolveWorkspaceDir — dsh 0.4 environment-backed workspaces', () => {
+  // dsh 0.4.0-rc.1 moved directories out of Workspace: it has no `path` field.
+  // A workspace names a defaultEnvironmentId; the registry's environments store
+  // owns the main directory. These are the real shapes seen on 0.4.0-rc.1.
+  const dirs = new Map([
+    ['env-a', 'C:/ws-a'],
+    ['env-b', 'C:/ws-b'],
+  ])
+  const registry = {
+    list: () => [
+      { defaultEnvironmentId: 'env-a', sessionIds: ['s1', 's2'] },
+      { defaultEnvironmentId: 'env-b', sessionIds: ['s3'] },
+    ],
+    environments: {
+      mainDirectory(id) {
+        if (!dirs.has(id)) throw new Error('EnvironmentUnknownError')
+        return dirs.get(id)
+      },
+    },
+  }
+  const ctx = { get: (name) => (name === 'workspaceRegistry' ? registry : undefined) }
+
+  test('a registered session cwd resolves through its environment instead of throwing on missing workspace.path', () => {
+    assert.equal(resolveWorkspaceDir(ctx, 's1', 'C:/ws-a'), 'C:/ws-a')
+  })
+
+  test('session ownership resolves to the environment main directory when cwd is unavailable', () => {
+    assert.equal(resolveWorkspaceDir(ctx, 's3'), 'C:/ws-b')
+  })
+
+  test('refusal still lists folder names when workspaces have no path field', () => {
+    assert.throws(
+      () => resolveWorkspaceDir(ctx, 'nobody'),
+      (err) =>
+        err instanceof Error &&
+        /refusing to save/i.test(err.message) &&
+        /\bws-a\b/.test(err.message) &&
+        /\bws-b\b/.test(err.message),
+    )
+  })
+
+  test('a single environment-backed workspace without a session id is unambiguous', () => {
+    const single = {
+      list: () => [{ defaultEnvironmentId: 'env-a', sessionIds: ['s1'] }],
+      environments: registry.environments,
+    }
+    assert.equal(
+      resolveWorkspaceDir({ get: (name) => (name === 'workspaceRegistry' ? single : undefined) }),
+      'C:/ws-a',
+    )
+  })
+})
+
 describe('savePaste — registry index fallback', () => {
   test('src/client.js sends the typert cwd placeholder; the host resolves the session cwd', () => {
     const src = readFileSync(join(PKG_ROOT, 'src', 'client.js'), 'utf8')
@@ -2190,6 +2243,10 @@ describe('compatibility range — the tested 0.2.3 alphas', () => {
       'the range must admit the tested 0.2.3 alphas from alpha.2',
     )
     assert.ok(range.includes('^0.3.0-rc.1'), 'the range must admit the tested 0.3.0-rc.1')
+    assert.ok(
+      range.includes('^0.4.0-rc.1'),
+      'the range must admit the 0.4.0-rc.1 line so it can be tested on the new runtime',
+    )
     assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tools'], range)
     assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-typert-protocol'], range)
   })
@@ -2206,5 +2263,6 @@ describe('compatibility range — the tested 0.2.3 alphas', () => {
     assert.equal(pkg.dsh.compatibility.dshReleases['0.3.0-rc.1'], 'compatible')
     assert.equal(pkg.dsh.compatibility.dshReleases['0.3.0-rc.2'], 'compatible')
     assert.equal(pkg.dsh.compatibility.dshReleases['0.3.0-rc.4'], 'compatible')
+    assert.equal(pkg.dsh.compatibility.dshReleases['0.4.0-rc.1'], 'compatible')
   })
 })
